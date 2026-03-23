@@ -1,12 +1,14 @@
 <?php
 /**
- * WP Dependency Installer
+ * WP Dependencies Manager
  *
  * A lightweight class to add to WordPress plugins or themes to automatically install
  * required plugin dependencies. Uses a JSON config file to declare plugin dependencies.
  * It can install a plugin from w.org, GitHub, Bitbucket, GitLab, Gitea or direct URL.
  *
- * @package   WP_Dependency_Installer
+ * Based on WP Dependency Installer by Andy Fragen, Matt Gibbs, Raruto.
+ *
+ * @package   WP_Dependencies_Manager
  * @author    Andy Fragen, Matt Gibbs, Raruto
  * @license   MIT
  * @link      https://github.com/afragen/wp-dependency-installer
@@ -19,11 +21,11 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
+if ( ! class_exists( 'WP_Dependencies_Manager' ) ) {
 	/**
-	 * Class WP_Dependency_Installer
+	 * Class WP_Dependencies_Manager
 	 */
-	class WP_Dependency_Installer {
+	class WP_Dependencies_Manager {
 		/**
 		 * Holds the JSON file contents.
 		 *
@@ -52,12 +54,6 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 		 */
 		private static $source;
 
-		/**
-		 * Holds names of installed dependencies for admin notices.
-		 *
-		 * @var array $notices
-		 */
-		private $notices;
 
 		/**
 		 * Factory.
@@ -79,8 +75,7 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 		 * Private constructor.
 		 */
 		private function __construct() {
-			$this->config  = [];
-			$this->notices = [];
+			$this->config = [];
 		}
 
 		/**
@@ -90,28 +85,11 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 		 */
 		public function load_hooks() {
 			add_action( 'admin_init', [ $this, 'admin_init' ] );
-			add_action( 'admin_footer', [ $this, 'admin_footer' ] );
+			add_action( 'admin_init', [ $this, 'handle_admin_page_actions' ] );
+			add_action( 'admin_menu', [ $this, 'admin_menu' ] );
 			add_action( 'admin_notices', [ $this, 'admin_notices' ] );
 			add_action( 'network_admin_notices', [ $this, 'admin_notices' ] );
-			add_action( 'wp_ajax_dependency_installer', [ $this, 'ajax_router' ] );
 			add_filter( 'http_request_args', [ $this, 'add_basic_auth_headers' ], 15, 2 );
-
-			add_filter(
-				'wp_dependency_notices',
-				function( $notices, $slug ) {
-					foreach ( array_keys( $notices ) as $key ) {
-						if ( ! is_wp_error( $notices[ $key ] ) && $notices[ $key ]['slug'] === $slug ) {
-							$notices[ $key ]['nonce'] = $this->config[ $slug ]['nonce'];
-						}
-					}
-
-					return $notices;
-				},
-				10,
-				2
-			);
-
-			new \WP_Dismiss_Notice();
 		}
 
 		/**
@@ -162,11 +140,13 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 		 * @return self
 		 */
 		public function register( $config, $caller = false ) {
-			$source = ! self::$source ? basename( $caller ) : self::$source;
+			$caller_path = $caller ? $caller : self::$caller;
+			$source      = ! self::$source ? basename( $caller ) : self::$source;
 			foreach ( $config as $dependency ) {
 				// Save a reference of current dependent plugin.
 				$dependency['source']    = $source;
 				$dependency['sources'][] = $source;
+				$dependency['caller']    = $caller_path;
 				$slug                    = $dependency['slug'];
 				$dependency['nonce']     = \wp_create_nonce( 'wp-dependency-installer_' . $slug );
 
@@ -224,6 +204,10 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 						break;
 					case 'direct':
 						$download_link = filter_var( $uri, FILTER_VALIDATE_URL );
+						break;
+					case 'local':
+						$caller_dir    = isset( $dependency['caller'] ) ? $dependency['caller'] : '';
+						$download_link = trailingslashit( $caller_dir ) . $uri;
 						break;
 				}
 
@@ -297,89 +281,15 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 					return false;
 				}
 
-				// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedIf
-				if ( $this->is_active( $slug ) ) {
-					// Do nothing.
-				} elseif ( $this->is_installed( $slug ) ) {
-					if ( $is_required ) {
-						$this->notices[] = $this->activate( $slug );
-					} else {
-						$this->notices[] = $this->activate_notice( $slug );
-					}
-				} else {
-					if ( $is_required ) {
-						$this->notices[] = $this->install( $slug );
-					} else {
-						$this->notices[] = $this->install_notice( $slug );
+				// Auto-install and activate required plugins.
+				if ( $is_required ) {
+					if ( ! $this->is_installed( $slug ) ) {
+						$this->install( $slug );
+					} elseif ( ! $this->is_active( $slug ) ) {
+						$this->activate( $slug );
 					}
 				}
-
-				/**
-				 * Allow filtering of admin notices.
-				 *
-				 * @since 3.0.0
-				 *
-				 * @param array  $notices admin notices.
-				 * @param string $slug    plugin slug.
-				 */
-				$this->notices = apply_filters( 'wp_dependency_notices', $this->notices, $slug );
 			}
-		}
-
-		/**
-		 * Register jQuery AJAX.
-		 */
-		public function admin_footer() {
-			?>
-			<script>
-				(function ($) {
-					$(function () {
-						$(document).on('click', '.wpdi-button', function () {
-							var $this = $(this);
-							var $parent = $(this).closest('p');
-							$parent.html('Running...');
-							$.post(ajaxurl, {
-								action: 'dependency_installer',
-								method: $this.attr('data-action'),
-								slug  : $this.attr('data-slug'),
-								nonce : $this.attr('data-nonce')
-							}, function (response) {
-								$parent.html(response);
-							});
-						});
-						$(document).on('click', '.dependency-installer .notice-dismiss', function () {
-							var $this = $(this);
-							$.post(ajaxurl, {
-								action: 'dependency_installer',
-								method: 'dismiss',
-								slug  : $this.attr('data-slug')
-							});
-						});
-					});
-				})(jQuery);
-			</script>
-			<?php
-		}
-
-		/**
-		 * AJAX router.
-		 */
-		public function ajax_router() {
-			if ( ! isset( $_POST['nonce'], $_POST['slug'] )
-				|| ! wp_verify_nonce( sanitize_key( wp_unslash( $_POST['nonce'] ) ), 'wp-dependency-installer_' . sanitize_text_field( wp_unslash( $_POST['slug'] ) ) )
-			) {
-				return;
-			}
-			$method    = isset( $_POST['method'] ) ? sanitize_text_field( wp_unslash( $_POST['method'] ) ) : '';
-			$slug      = isset( $_POST['slug'] ) ? sanitize_text_field( wp_unslash( $_POST['slug'] ) ) : '';
-			$whitelist = [ 'install', 'activate', 'dismiss' ];
-
-			if ( in_array( $method, $whitelist, true ) ) {
-				$response = $this->$method( $slug );
-				$message  = is_wp_error( $response ) ? $response->get_error_message() : $response['message'];
-				esc_html_e( $message );
-			}
-			wp_die();
 		}
 
 		/**
@@ -447,7 +357,7 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 			$this->current_slug = $slug;
 			add_filter( 'upgrader_source_selection', [ $this, 'upgrader_source_selection' ], 10, 2 );
 
-			$skin     = new WP_Dependency_Installer_Skin(
+			$skin     = new WP_Dependencies_Manager_Skin(
 				[
 					'type'  => 'plugin',
 					'nonce' => wp_nonce_url( $this->config[ $slug ]['download_link'] ),
@@ -497,25 +407,6 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 		}
 
 		/**
-		 * Get install plugin notice.
-		 *
-		 * @param string $slug Plugin slug.
-		 *
-		 * @return array Admin notice.
-		 */
-		public function install_notice( $slug ) {
-			$dependency = $this->config[ $slug ];
-
-			return [
-				'action'  => 'install',
-				'slug'    => $slug,
-				/* translators: %s: Plugin name */
-				'message' => sprintf( esc_html__( 'The %s plugin is recommended.' ), $dependency['name'] ),
-				'source'  => $dependency['source'],
-			];
-		}
-
-		/**
 		 * Activate dependency.
 		 *
 		 * @param string $slug Plugin slug.
@@ -547,34 +438,156 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 		}
 
 		/**
-		 * Get activate plugin notice.
+		 * Register the Dependencies admin page under Plugins menu.
 		 *
-		 * @param string $slug Plugin slug.
-		 *
-		 * @return array Admin notice.
+		 * @return void
 		 */
-		public function activate_notice( $slug ) {
-			$dependency = $this->config[ $slug ];
+		public function admin_menu() {
+			if ( ! current_user_can( 'install_plugins' ) ) {
+				return;
+			}
 
-			return [
-				'action'  => 'activate',
-				'slug'    => $slug,
-				/* translators: %s: Plugin name */
-				'message' => sprintf( esc_html__( 'Please activate the %s plugin.' ), $dependency['name'] ),
-				'source'  => $dependency['source'],
-			];
+			$count = 0;
+			foreach ( $this->config as $slug => $dependency ) {
+				if ( ! $this->is_active( $slug ) ) {
+					$count++;
+				}
+			}
+
+			$menu_title = __( 'Dependencies' );
+			if ( $count > 0 ) {
+				$menu_title .= sprintf( ' <span class="update-plugins count-%1$d"><span class="plugin-count">%1$d</span></span>', $count );
+			}
+
+			add_plugins_page(
+				__( 'Dependencies' ),
+				$menu_title,
+				'install_plugins',
+				'wp-dependencies-manager',
+				[ $this, 'render_admin_page' ]
+			);
 		}
 
 		/**
-		 * Dismiss admin notice for a week.
+		 * Process bulk actions from the dependencies admin page.
+		 * Runs on admin_init before any output so redirects work.
 		 *
-		 * @return array Empty Message.
+		 * @return void
 		 */
-		public function dismiss() {
-			return [
-				'status'  => 'updated',
-				'message' => '',
-			];
+		public function handle_admin_page_actions() {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( ! isset( $_REQUEST['page'] ) || 'wp-dependencies-manager' !== $_REQUEST['page'] ) {
+				return;
+			}
+
+			// Bulk actions come via POST, row actions via GET.
+			$action = false;
+			$slugs  = [];
+
+			if ( isset( $_POST['action'] ) && '-1' !== $_POST['action'] ) {
+				$action = sanitize_key( $_POST['action'] );
+				$slugs  = isset( $_POST['checked'] ) ? array_map( 'sanitize_text_field', (array) $_POST['checked'] ) : [];
+				check_admin_referer( 'bulk-dependencies' );
+			} elseif ( isset( $_POST['action2'] ) && '-1' !== $_POST['action2'] ) {
+				$action = sanitize_key( $_POST['action2'] );
+				$slugs  = isset( $_POST['checked'] ) ? array_map( 'sanitize_text_field', (array) $_POST['checked'] ) : [];
+				check_admin_referer( 'bulk-dependencies' );
+			} elseif ( isset( $_GET['action'] ) && isset( $_GET['checked'] ) ) {
+				$action = sanitize_key( $_GET['action'] );
+				$slugs  = array_map( 'sanitize_text_field', (array) $_GET['checked'] );
+				check_admin_referer( 'bulk-dependencies' );
+			}
+
+			if ( ! $action ) {
+				return;
+			}
+
+			if ( empty( $slugs ) ) {
+				return;
+			}
+
+			// Only process valid slugs from our config.
+			$valid_slugs = array_keys( $this->config );
+			$slugs       = array_intersect( $slugs, $valid_slugs );
+
+			if ( empty( $slugs ) ) {
+				return;
+			}
+
+			$results = [];
+
+			foreach ( $slugs as $slug ) {
+				switch ( $action ) {
+					case 'install':
+						if ( current_user_can( 'install_plugins' ) && ! $this->is_installed( $slug ) ) {
+							$result = $this->install( $slug );
+							if ( ! is_wp_error( $result ) && false !== $result ) {
+								$results[] = $result;
+							}
+						}
+						break;
+					case 'activate':
+						if ( current_user_can( 'activate_plugins' ) && $this->is_installed( $slug ) && ! $this->is_active( $slug ) ) {
+							$result = $this->activate( $slug );
+							if ( ! is_wp_error( $result ) ) {
+								$results[] = $result;
+							}
+						}
+						break;
+				}
+			}
+
+			// Store results for display after redirect.
+			if ( ! empty( $results ) ) {
+				set_transient( 'wpdm_admin_page_results', $results, 30 );
+			}
+
+			// Redirect to avoid resubmission.
+			wp_safe_redirect( admin_url( 'plugins.php?page=wp-dependencies-manager&action_performed=' . $action ) );
+			exit;
+		}
+
+		/**
+		 * Render the Dependencies admin page.
+		 *
+		 * @return void
+		 */
+		public function render_admin_page() {
+			// Show result messages from redirected actions.
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( isset( $_GET['action_performed'] ) ) {
+				$results = get_transient( 'wpdm_admin_page_results' );
+				if ( ! empty( $results ) ) {
+					delete_transient( 'wpdm_admin_page_results' );
+					echo '<div class="notice notice-success is-dismissible"><p>';
+					$messages = [];
+					foreach ( $results as $result ) {
+						if ( isset( $result['message'] ) ) {
+							$messages[] = esc_html( $result['message'] );
+						}
+					}
+					echo wp_kses_post( implode( '<br>', $messages ) );
+					echo '</p></div>';
+				}
+			}
+
+			$table = new WP_Dependencies_Manager_List_Table( $this );
+			$table->prepare_items();
+
+			echo '<div class="wrap">';
+			echo '<h1>' . esc_html__( 'Dependencies' ) . '</h1>';
+
+			$table->views();
+
+			echo '<form method="post">';
+			echo '<input type="hidden" name="page" value="wp-dependencies-manager" />';
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$plugin_status = isset( $_GET['plugin_status'] ) ? sanitize_key( $_GET['plugin_status'] ) : 'all';
+			echo '<input type="hidden" name="plugin_status" value="' . esc_attr( $plugin_status ) . '" />';
+			wp_nonce_field( 'bulk-dependencies' );
+			$table->display();
+			echo '</form>';
+			echo '</div>';
 		}
 
 		/**
@@ -736,7 +749,7 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 		}
 
 		/**
-		 * Display admin notices / action links.
+		 * Display a single consolidated admin notice for all dependencies.
 		 *
 		 * @return bool/string false or Admin notice.
 		 */
@@ -744,55 +757,88 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 			if ( ! current_user_can( 'update_plugins' ) ) {
 				return false;
 			}
-			foreach ( $this->notices as $notice ) {
-				$status      = isset( $notice['status'] ) ? $notice['status'] : 'updated';
-				$source      = isset( $notice['source'] ) ? $notice['source'] : __( 'Dependency' );
-				$class       = esc_attr( $status ) . ' notice is-dismissible dependency-installer';
-				$label       = esc_html( $this->get_dismiss_label( $source ) );
-				$message     = '';
-				$action      = '';
-				$dismissible = '';
 
-				if ( isset( $notice['message'] ) ) {
-					$message = esc_html( $notice['message'] );
+			$required_not_installed    = [];
+			$required_inactive         = [];
+			$recommended_not_installed = [];
+			$recommended_inactive      = [];
+
+			foreach ( $this->config as $slug => $dependency ) {
+				if ( $this->is_active( $slug ) ) {
+					continue;
 				}
 
-				if ( isset( $notice['action'] ) ) {
-					$action = sprintf(
-						' <a href="javascript:;" class="wpdi-button" data-action="%1$s" data-slug="%2$s" data-nonce="%3$s">%4$s Now &raquo;</a> ',
-						esc_attr( $notice['action'] ),
-						esc_attr( $notice['slug'] ),
-						esc_attr( $notice['nonce'] ),
-						esc_html( ucfirst( $notice['action'] ) )
-					);
-				}
-				if ( isset( $notice['slug'] ) ) {
-					/**
-					 * Filters the dismissal timeout.
-					 *
-					 * @since 1.4.1
-					 *
-					 * @param string|int '7'           Default dismissal in days.
-					 * @param  string     $notice['source'] Plugin slug of calling plugin.
-					 * @return string|int Dismissal timeout in days.
-					 */
-					$timeout     = apply_filters( 'wp_dependency_timeout', '7', $source );
-					$dependency  = dirname( $notice['slug'] );
-					$dismissible = empty( $timeout ) ? '' : sprintf( 'dependency-installer-%1$s-%2$s', esc_attr( $dependency ), esc_attr( $timeout ) );
-				}
-				if ( \WP_Dismiss_Notice::is_admin_notice_active( $dismissible ) ) {
-					printf(
-						'<div class="%1$s" data-dismissible="%2$s"><p><strong>[%3$s]</strong> %4$s%5$s</p></div>',
-						esc_attr( $class ),
-						esc_attr( $dismissible ),
-						esc_html( $label ),
-						esc_html( $message ),
-						// $action is escaped above.
-						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-						$action
-					);
+				$name        = isset( $dependency['name'] ) ? $dependency['name'] : dirname( $slug );
+				$name_bold   = '<strong>' . esc_html( $name ) . '</strong>';
+				$is_required = $this->is_required( $dependency );
+
+				if ( ! $this->is_installed( $slug ) ) {
+					if ( $is_required ) {
+						$required_not_installed[] = $name_bold;
+					} else {
+						$recommended_not_installed[] = $name_bold;
+					}
+				} else {
+					if ( $is_required ) {
+						$required_inactive[] = $name_bold;
+					} else {
+						$recommended_inactive[] = $name_bold;
+					}
 				}
 			}
+
+			$has_items = ! empty( $required_not_installed ) || ! empty( $required_inactive )
+				|| ! empty( $recommended_not_installed ) || ! empty( $recommended_inactive );
+
+			if ( ! $has_items ) {
+				return false;
+			}
+
+			$deps_url = admin_url( 'plugins.php?page=wp-dependencies-manager' );
+			$lines    = [];
+
+			if ( ! empty( $required_not_installed ) ) {
+				$lines[] = sprintf(
+					/* translators: %s: comma-separated list of plugin names */
+					__( 'The following required plugins are not installed: %s.' ),
+					implode( ', ', $required_not_installed )
+				);
+			}
+
+			if ( ! empty( $required_inactive ) ) {
+				$lines[] = sprintf(
+					/* translators: %s: comma-separated list of plugin names */
+					__( 'The following required plugins are installed but not active: %s.' ),
+					implode( ', ', $required_inactive )
+				);
+			}
+
+			if ( ! empty( $recommended_not_installed ) ) {
+				$lines[] = sprintf(
+					/* translators: %s: comma-separated list of plugin names */
+					__( 'The following recommended plugins are not installed: %s.' ),
+					implode( ', ', $recommended_not_installed )
+				);
+			}
+
+			if ( ! empty( $recommended_inactive ) ) {
+				$lines[] = sprintf(
+					/* translators: %s: comma-separated list of plugin names */
+					__( 'The following recommended plugins are installed but not active: %s.' ),
+					implode( ', ', $recommended_inactive )
+				);
+			}
+
+			$lines[] = sprintf(
+				'<a href="%s">%s</a>',
+				esc_url( $deps_url ),
+				esc_html__( 'Manage dependencies &rarr;' )
+			);
+
+			printf(
+				'<div class="notice notice-warning is-dismissible"><p>%s</p></div>',
+				wp_kses_post( implode( '<br>', $lines ) )
+			);
 		}
 
 		/**
@@ -815,34 +861,7 @@ if ( ! class_exists( 'WP_Dependency_Installer' ) ) {
 		 * @return mixed
 		 */
 		public function unset_action_links( $actions, $plugin_file ) {
-			/**
-			 * Allow to remove required plugin action links.
-			 *
-			 * @since 3.0.0
-			 *
-			 * @param bool $unset remove default action links.
-			 */
-			if ( apply_filters( 'wp_dependency_unset_action_links', true ) ) {
-				if ( isset( $actions['delete'] ) ) {
-					unset( $actions['delete'] );
-				}
-
-				if ( isset( $actions['deactivate'] ) ) {
-					unset( $actions['deactivate'] );
-				}
-			}
-
-			/**
-			 * Allow to display of requied plugin label.
-			 *
-			 * @since 3.0.0
-			 *
-			 * @param bool $display show required plugin label.
-			 */
-			if ( apply_filters( 'wp_dependency_required_label', true ) ) {
-				/* translators: %s: opening and closing span tags */
-				$actions = array_merge( [ 'required-plugin' => sprintf( esc_html__( '%1$sRequired Plugin%2$s' ), '<span class="network_active" style="font-variant-caps: small-caps;">', '</span>' ) ], $actions );
-			}
+			unset( $actions['delete'], $actions['deactivate'] );
 
 			return $actions;
 		}

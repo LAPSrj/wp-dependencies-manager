@@ -1,42 +1,34 @@
-# WP Dependency Installer
-* Contributors: [Andy Fragen](https://github.com/afragen), [Matt Gibbs](https://github.com/mgibbs189), [Raruto](https://github.com/Raruto), [contributors](https://github.com/afragen/wp-dependency-installer/graphs/contributors)
+# WP Dependencies Manager
+
 * Tags: plugin, dependency, install
 * Requires at least: 5.1
 * Requires PHP: 5.6
-* Stable tag: master
-* Donate link: <https://thefragens.com/wp-dependency-installer-donate>
 * License: MIT
 
-This is a drop in class for developers to optionally or automatically install plugin dependencies for their own plugins or themes. It can install a plugin from wp.org, GitHub, Bitbucket, GitLab, Gitea, or a direct URL.
+A lightweight WordPress library for managing plugin dependencies. Declare required and recommended plugins via JSON, auto-install and activate them, and provide admins with a Dependencies page under the Plugins menu. Supports WordPress.org, GitHub, GitLab, Bitbucket, Gitea, direct URLs, and bundled ZIP files.
 
-[Comprehensive information regarding WP Dependency Installer is available on the wiki.](https://github.com/afragen/wp-dependency-installer/wiki)
-
-See also: [example plugin](https://github.com/afragen/wp-dependency-installer-examples).
+Based on [WP Dependency Installer](https://github.com/afragen/wp-dependency-installer).
 
 ## Description
 
 You can use **composer** to install this package within your WordPress plugin / theme.
 
-**Please ensure you are using the latest version of this framework in your `composer.json`**
-
 1. Within your plugin or theme root folder, run the following command:
 
 ```shell
-composer require afragen/wp-dependency-installer
+composer require jeandauz/wp-dependencies-manager
 ```
 
-2. Then create a sample [**`wp-dependencies.json`**](https://github.com/afragen/wp-dependency-installer/wiki/Configuration#json-config-file-format) file
+2. Then create a `wp-dependencies.json` file:
 
-```js
+```json
 [
   {
-    "name": "Git Updater",
-    "host": "github",
-    "slug": "git-updater/git-updater.php",
-    "uri": "afragen/git-updater",
-    "branch": "develop",
-    "required": true,
-    "token": null
+    "name": "Classic Editor",
+    "host": "wordpress",
+    "slug": "classic-editor/classic-editor.php",
+    "uri": "https://wordpress.org/plugins/classic-editor/",
+    "required": true
   },
   {
     "name": "Query Monitor",
@@ -44,34 +36,70 @@ composer require afragen/wp-dependency-installer
     "slug": "query-monitor/query-monitor.php",
     "uri": "https://wordpress.org/plugins/query-monitor/",
     "optional": true
-  },
-  {
-    "name": "Local Development",
-    "host": "wordpress",
-    "slug": "local-development/local-development.php",
-    "uri": "https://wordpress.org/plugins/local-development/",
-    "required": true
   }
 ]
 ```
 
-You will then need to update `wp-dependencies.json` to suit your requirements.
-
-3. Finally add the following lines to your plugin or theme's `functions.php` file:
+3. Add the following lines to your plugin or theme's `functions.php` file:
 
 ```php
 require_once __DIR__ . '/vendor/autoload.php';
-add_action( 'plugins_loaded', static function() {
-  WP_Dependency_Installer::instance( __DIR__ )->run();
+add_action( 'after_setup_theme', static function() {
+  WP_Dependencies_Manager::instance( __DIR__ )->run();
 });
 ```
 
-`WP_Dependency_Installer` should be loaded via an action hook like `plugins_loaded` or `init` to function properly as it requires `wp-includes/pluggable.php` to be loaded for `wp_create_nonce()`.
+For plugins, use the `plugins_loaded` hook instead of `after_setup_theme`.
 
-4. (optional) Take a look at some of built in [Hooks](https://github.com/afragen/wp-dependency-installer/wiki/Actions-and-Hooks) and [Functions](https://github.com/afragen/wp-dependency-installer/wiki/Helper-Functions) to further customize your plugin look and behaviour:
+## Bundled Plugins (Local ZIP)
 
-That's it, happy blogging!
+You can bundle plugin ZIP files directly within your theme or plugin to distribute premium or private plugins. Place the ZIP file in a directory (e.g. `bundled-plugins/`) and reference it using `"host": "local"`:
 
-## Development
+```json
+{
+  "name": "My Premium Plugin",
+  "host": "local",
+  "slug": "my-premium-plugin/my-premium-plugin.php",
+  "uri": "bundled-plugins/my-premium-plugin.zip",
+  "required": true
+}
+```
 
-PRs are welcome against the `develop` branch.
+The `uri` is a relative path from your theme or plugin root to the ZIP file.
+
+### Using PHP instead of JSON
+
+You can also register dependencies programmatically, which works the same way for bundled plugins:
+
+```php
+require_once __DIR__ . '/vendor/autoload.php';
+add_action( 'after_setup_theme', static function() {
+  $manager = WP_Dependencies_Manager::instance( __DIR__ );
+  $manager->register( [
+    [
+      'name'     => 'My Premium Plugin',
+      'host'     => 'local',
+      'slug'     => 'my-premium-plugin/my-premium-plugin.php',
+      'uri'      => 'bundled-plugins/my-premium-plugin.zip',
+      'required' => true,
+    ],
+    [
+      'name'     => 'Classic Editor',
+      'host'     => 'wordpress',
+      'slug'     => 'classic-editor/classic-editor.php',
+      'uri'      => 'https://wordpress.org/plugins/classic-editor/',
+      'required' => true,
+    ],
+  ], __DIR__ );
+  $manager->run();
+});
+```
+
+When using `register()` directly, pass the caller directory as the second argument so that local paths resolve correctly.
+
+## Contributors
+
+* [Leandro](https://github.com/jeandauz)
+* [Andy Fragen](https://github.com/afragen) (original author)
+* [Matt Gibbs](https://github.com/mgibbs189) (original author)
+* [Raruto](https://github.com/Raruto) (original author)

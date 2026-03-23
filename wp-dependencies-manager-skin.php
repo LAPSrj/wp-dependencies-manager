@@ -1,25 +1,24 @@
 <?php
 /**
- * Upgrader API: WP_Dependency_Installer_Skin class
+ * Upgrader API: WP_Dependencies_Manager_Skin class
  *
  * @package WordPress
  * @subpackage Upgrader
  */
 
 /**
- * Plugin Dependency Installer Skin for WordPress Plugin Installer.
+ * Plugin Dependencies Manager Skin for WordPress Plugin Installer.
  *
- * @since 2.8.0
- * @since 4.6.0 Moved to its own file from wp-admin/includes/class-wp-upgrader-skins.php.
+ * Based on WP Dependency Installer by Andy Fragen, Matt Gibbs, Raruto.
  *
  * @see WP_Upgrader_Skin
  */
 require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 
 /**
- * Class WP_Plugin_Dependency_Installer_Skin
+ * Class WP_Dependencies_Manager_Skin
  */
-class WP_Dependency_Installer_Skin extends Plugin_Installer_Skin {
+class WP_Dependencies_Manager_Skin extends Plugin_Installer_Skin {
 	/**
 	 * Header
 	 *
