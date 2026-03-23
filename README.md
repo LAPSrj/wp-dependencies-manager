@@ -16,7 +16,7 @@ You can use **composer** to install this package within your WordPress plugin / 
 1. Within your plugin or theme root folder, run the following command:
 
 ```shell
-composer require jeandauz/wp-dependencies-manager
+composer require lapsrj/wp-dependencies-manager
 ```
 
 2. Then create a `wp-dependencies.json` file:
@@ -99,7 +99,7 @@ When using `register()` directly, pass the caller directory as the second argume
 
 ## Contributors
 
-* [Leandro](https://github.com/jeandauz)
+* [Leandro](https://github.com/lapsrj)
 * [Andy Fragen](https://github.com/afragen) (original author)
 * [Matt Gibbs](https://github.com/mgibbs189) (original author)
 * [Raruto](https://github.com/Raruto) (original author)

@@ -1,5 +1,5 @@
 {
-  "name": "jeandauz/wp-dependencies-manager",
+  "name": "lapsrj/wp-dependencies-manager",
   "description": "Library that helps WordPress plugin dependency management.",
   "type": "library",
   "license": "MIT",
