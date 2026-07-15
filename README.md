@@ -97,6 +97,40 @@ add_action( 'after_setup_theme', static function() {
 
 When using `register()` directly, pass the caller directory as the second argument so that local paths resolve correctly.
 
+## REST API
+
+Declared dependencies can be listed, installed, and activated over the WordPress REST API. Unlike core's `wp/v2/plugins` endpoint (which only installs from WordPress.org by slug), these routes work for **every** source this library supports — GitHub, Bitbucket, GitLab, Gitea, direct URLs, and bundled local ZIPs. The routes are scoped to declared dependencies only, so this is not a general-purpose "install any plugin" endpoint.
+
+Namespace: `wp-dependencies-manager/v1`
+
+| Method | Route | Capability | Description |
+| ------ | ----- | ---------- | ----------- |
+| `GET`  | `/dependencies` | `install_plugins` | List declared dependencies with `installed` / `active` / `required` status. |
+| `POST` | `/dependencies/install` | `install_plugins` + `update_plugins` | Install the dependency (and activate it if it is `required`). |
+| `POST` | `/dependencies/activate` | `activate_plugins` | Activate an already-installed dependency. |
+
+Both `POST` routes take a `slug` parameter (the plugin file, e.g. `classic-editor/classic-editor.php`) in the request body.
+
+Authenticate with an [Application Password](https://make.wordpress.org/core/2020/11/05/application-passwords-integration-guide/) (WordPress 5.6+):
+
+```shell
+# List declared dependencies and their status
+curl https://example.com/wp-json/wp-dependencies-manager/v1/dependencies \
+  --user "admin:xxxx xxxx xxxx xxxx xxxx xxxx"
+
+# Install a dependency
+curl -X POST https://example.com/wp-json/wp-dependencies-manager/v1/dependencies/install \
+  --user "admin:xxxx xxxx xxxx xxxx xxxx xxxx" \
+  -d "slug=classic-editor/classic-editor.php"
+
+# Activate a dependency
+curl -X POST https://example.com/wp-json/wp-dependencies-manager/v1/dependencies/activate \
+  --user "admin:xxxx xxxx xxxx xxxx xxxx xxxx" \
+  -d "slug=classic-editor/classic-editor.php"
+```
+
+The routes are registered only when at least one dependency is declared (they hook into `rest_api_init` from `load_hooks()`).
+
 ## Contributors
 
 * [Leandro](https://github.com/lapsrj)

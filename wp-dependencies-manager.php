@@ -89,6 +89,7 @@ if ( ! class_exists( 'WP_Dependencies_Manager' ) ) {
 			add_action( 'admin_menu', [ $this, 'admin_menu' ] );
 			add_action( 'admin_notices', [ $this, 'admin_notices' ] );
 			add_action( 'network_admin_notices', [ $this, 'admin_notices' ] );
+			add_action( 'rest_api_init', [ $this, 'register_rest_routes' ] );
 			add_filter( 'http_request_args', [ $this, 'add_basic_auth_headers' ], 15, 2 );
 		}
 
@@ -839,6 +840,183 @@ if ( ! class_exists( 'WP_Dependencies_Manager' ) ) {
 				'<div class="notice notice-warning is-dismissible"><p>%s</p></div>',
 				wp_kses_post( implode( '<br>', $lines ) )
 			);
+		}
+
+		/**
+		 * Register REST API routes for managing declared dependencies.
+		 *
+		 * Exposes install/activate for all sources this library supports
+		 * (GitHub, Bitbucket, GitLab, Gitea, direct URL, local ZIP, wordpress.org),
+		 * unlike core's wp/v2/plugins endpoint which only installs from wordpress.org.
+		 *
+		 * Routes are scoped to declared dependencies only, so this is not a
+		 * general-purpose "install any plugin" endpoint.
+		 *
+		 * @return void
+		 */
+		public function register_rest_routes() {
+			$namespace = 'wp-dependencies-manager/v1';
+
+			register_rest_route(
+				$namespace,
+				'/dependencies',
+				[
+					'methods'             => 'GET',
+					'callback'            => [ $this, 'rest_list' ],
+					'permission_callback' => static function () {
+						return current_user_can( 'install_plugins' );
+					},
+				]
+			);
+
+			register_rest_route(
+				$namespace,
+				'/dependencies/install',
+				[
+					'methods'             => 'POST',
+					'callback'            => [ $this, 'rest_install' ],
+					'permission_callback' => static function () {
+						return current_user_can( 'install_plugins' ) && current_user_can( 'update_plugins' );
+					},
+					'args'                => [
+						'slug' => [
+							'required' => true,
+							'type'     => 'string',
+						],
+					],
+				]
+			);
+
+			register_rest_route(
+				$namespace,
+				'/dependencies/activate',
+				[
+					'methods'             => 'POST',
+					'callback'            => [ $this, 'rest_activate' ],
+					'permission_callback' => static function () {
+						return current_user_can( 'activate_plugins' );
+					},
+					'args'                => [
+						'slug' => [
+							'required' => true,
+							'type'     => 'string',
+						],
+					],
+				]
+			);
+		}
+
+		/**
+		 * REST: list declared dependencies with their install/active status.
+		 *
+		 * @return WP_REST_Response
+		 */
+		public function rest_list() {
+			// Resolve download links etc., as admin_init does.
+			$this->apply_config();
+
+			$dependencies = [];
+			foreach ( $this->config as $slug => $dependency ) {
+				$dependencies[] = [
+					'slug'      => $slug,
+					'name'      => isset( $dependency['name'] ) ? $dependency['name'] : $slug,
+					'required'  => $this->is_required( $dependency ),
+					'installed' => $this->is_installed( $slug ),
+					'active'    => $this->is_active( $slug ),
+				];
+			}
+
+			return rest_ensure_response( $dependencies );
+		}
+
+		/**
+		 * REST: install (and activate, if required) a declared dependency.
+		 *
+		 * @param WP_REST_Request $request Request object.
+		 *
+		 * @return WP_REST_Response|WP_Error
+		 */
+		public function rest_install( $request ) {
+			$slug = $request->get_param( 'slug' );
+
+			if ( ! isset( $this->config[ $slug ] ) ) {
+				return new \WP_Error(
+					'wpdm_unknown_dependency',
+					__( 'Unknown dependency.' ),
+					[ 'status' => 404 ]
+				);
+			}
+
+			// Resolve download link for the requested slug before installing.
+			$this->apply_config();
+
+			$result = $this->install( $slug );
+
+			// install() returns false when already installed or the user lacks caps.
+			if ( false === $result ) {
+				return new \WP_Error(
+					'wpdm_install_unavailable',
+					__( 'Dependency is already installed or you do not have permission to install it.' ),
+					[ 'status' => 409 ]
+				);
+			}
+
+			if ( is_wp_error( $result ) ) {
+				return $result;
+			}
+
+			if ( isset( $result['status'] ) && 'error' === $result['status'] ) {
+				return new \WP_Error(
+					'wpdm_install_failed',
+					isset( $result['message'] ) ? $result['message'] : __( 'Plugin installation failed.' ),
+					[ 'status' => 500 ]
+				);
+			}
+
+			return rest_ensure_response( $result );
+		}
+
+		/**
+		 * REST: activate a declared dependency.
+		 *
+		 * @param WP_REST_Request $request Request object.
+		 *
+		 * @return WP_REST_Response|WP_Error
+		 */
+		public function rest_activate( $request ) {
+			$slug = $request->get_param( 'slug' );
+
+			if ( ! isset( $this->config[ $slug ] ) ) {
+				return new \WP_Error(
+					'wpdm_unknown_dependency',
+					__( 'Unknown dependency.' ),
+					[ 'status' => 404 ]
+				);
+			}
+
+			if ( ! $this->is_installed( $slug ) ) {
+				return new \WP_Error(
+					'wpdm_not_installed',
+					__( 'Dependency is not installed.' ),
+					[ 'status' => 409 ]
+				);
+			}
+
+			$result = $this->activate( $slug );
+
+			if ( is_wp_error( $result ) ) {
+				return $result;
+			}
+
+			if ( isset( $result['status'] ) && 'error' === $result['status'] ) {
+				return new \WP_Error(
+					'wpdm_activate_failed',
+					isset( $result['message'] ) ? $result['message'] : __( 'Plugin activation failed.' ),
+					[ 'status' => 500 ]
+				);
+			}
+
+			return rest_ensure_response( $result );
 		}
 
 		/**
