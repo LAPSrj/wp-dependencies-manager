@@ -84,6 +84,9 @@ if ( ! class_exists( 'WP_Dependencies_Manager' ) ) {
 		 * @return void
 		 */
 		public function load_hooks() {
+			// get_plugins(), is_plugin_active() etc. Core only loads this on every request since WP 6.8.
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+
 			add_action( 'admin_init', [ $this, 'admin_init' ] );
 			add_action( 'admin_init', [ $this, 'handle_admin_page_actions' ] );
 			add_action( 'admin_menu', [ $this, 'admin_menu' ] );
@@ -355,6 +358,23 @@ if ( ! class_exists( 'WP_Dependencies_Manager' ) ) {
 				return false;
 			}
 
+			// The upgrader needs WP_Filesystem() etc., which outside wp-admin (REST, cron, CLI) nothing loads.
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+
+			// Without direct access or stored FTP/SSH credentials the upgrader fails as "download failed".
+			if ( 'direct' !== get_filesystem_method() ) {
+				ob_start();
+				$credentials = request_filesystem_credentials( self_admin_url() );
+				ob_end_clean();
+
+				if ( ! $credentials ) {
+					return [
+						'status'  => 'error',
+						'message' => esc_html__( 'The filesystem is currently unavailable for managing plugins.' ),
+					];
+				}
+			}
+
 			$this->current_slug = $slug;
 			add_filter( 'upgrader_source_selection', [ $this, 'upgrader_source_selection' ], 10, 2 );
 
@@ -384,7 +404,7 @@ if ( ! class_exists( 'WP_Dependencies_Manager' ) ) {
 			wp_cache_flush();
 			if ( $this->is_required( $slug ) ) {
 				$result = $this->activate( $slug );
-				if ( ! is_wp_error( $result ) ) {
+				if ( ! is_wp_error( $result ) && 'error' !== $result['status'] ) {
 					return [
 						'status'  => 'updated',
 						'slug'    => $slug,
@@ -560,15 +580,23 @@ if ( ! class_exists( 'WP_Dependencies_Manager' ) ) {
 				$results = get_transient( 'wpdm_admin_page_results' );
 				if ( ! empty( $results ) ) {
 					delete_transient( 'wpdm_admin_page_results' );
-					echo '<div class="notice notice-success is-dismissible"><p>';
-					$messages = [];
+					$messages = [
+						'error'   => [],
+						'success' => [],
+					];
 					foreach ( $results as $result ) {
 						if ( isset( $result['message'] ) ) {
-							$messages[] = esc_html( $result['message'] );
+							$type                = isset( $result['status'] ) && 'error' === $result['status'] ? 'error' : 'success';
+							$messages[ $type ][] = esc_html( $result['message'] );
 						}
 					}
-					echo wp_kses_post( implode( '<br>', $messages ) );
-					echo '</p></div>';
+					foreach ( $messages as $type => $lines ) {
+						if ( ! empty( $lines ) ) {
+							echo '<div class="notice notice-' . esc_attr( $type ) . ' is-dismissible"><p>';
+							echo wp_kses_post( implode( '<br>', $lines ) );
+							echo '</p></div>';
+						}
+					}
 				}
 			}
 
